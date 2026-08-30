@@ -1,4 +1,5 @@
-﻿import json
+```python
+import json
 import os
 
 from dotenv import load_dotenv
@@ -10,24 +11,29 @@ from app.models.schemas import (
 )
 
 
-load_dotenv()
+# =========================================================
+# ENVIRONMENT
+# =========================================================
 
+load_dotenv()
 
 GROQ_API_KEY = os.getenv(
     "GROQ_API_KEY"
 )
-
 
 if not GROQ_API_KEY:
     raise ValueError(
         "GROQ_API_KEY is not set in the environment variables."
     )
 
-
 client = Groq(
     api_key=GROQ_API_KEY
 )
 
+
+# =========================================================
+# NORMAL GROQ REQUEST
+# =========================================================
 
 def ask_groq(
     prompt: str
@@ -68,6 +74,10 @@ def ask_groq(
 
     return generated_text
 
+
+# =========================================================
+# RFQ EXTRACTION
+# =========================================================
 
 def extract_rfq_data(
     rfq_text: str
@@ -113,6 +123,10 @@ Rules:
 7. Convert warranty years into months.
 8. Use 0 for required_warranty_months if warranty is missing.
 9. Do not invent requirements.
+10. If an explicit RFQ title is not available,
+    use "Request for Quotation".
+11. Never return an empty string for rfq_title.
+12. rfq_title must contain at least 3 characters.
 
 RFQ TEXT:
 {rfq_text}
@@ -151,14 +165,44 @@ RFQ TEXT:
             "No structured RFQ response received."
         )
 
+    # Convert LLM JSON into Python dictionary
     rfq_dictionary = json.loads(
         generated_text
     )
 
+    # =====================================================
+    # SAFETY FALLBACK
+    # =====================================================
+    # If LLM returns:
+    # "rfq_title": ""
+    #
+    # Pydantic would reject it because schema requires
+    # minimum 3 characters.
+    #
+    # So we provide a safe fallback title.
+    # =====================================================
+
+    rfq_title = rfq_dictionary.get(
+        "rfq_title"
+    )
+
+    if (
+        not isinstance(rfq_title, str)
+        or len(rfq_title.strip()) < 3
+    ):
+        rfq_dictionary["rfq_title"] = (
+            "Request for Quotation"
+        )
+
+    # Validate final RFQ object
     return RFQ.model_validate(
         rfq_dictionary
     )
 
+
+# =========================================================
+# VENDOR EXTRACTION
+# =========================================================
 
 def extract_vendor_data(
     vendor_text: str
@@ -257,6 +301,10 @@ VENDOR QUOTATION TEXT:
     )
 
 
+# =========================================================
+# LOCAL TEST
+# =========================================================
+
 if __name__ == "__main__":
 
     sample_rfq_text = """
@@ -293,6 +341,7 @@ if __name__ == "__main__":
         )
     )
 
+
     sample_vendor_text = """
     Vendor Quotation
 
@@ -326,29 +375,4 @@ if __name__ == "__main__":
             indent=2
         )
     )
-
-
-# =========================================================================
-# llm_services.py Summary
-# =========================================================================
-
-# 1. Loads the Groq API key from the .env file.
-
-# 2. Creates the Groq client.
-
-# 3. ask_groq() sends normal prompts to the LLM.
-
-# 4. extract_rfq_data() converts RFQ text into structured JSON.
-
-# 5. RFQ extraction now includes required warranty months.
-
-# 6. extract_vendor_data() converts vendor text into structured JSON.
-
-# 7. Vendor extraction now includes item-specific specifications.
-
-# 8. json.loads() converts the LLM JSON string into a Python dictionary.
-
-# 9. Pydantic validates the dictionary and creates typed objects.
-
-# 10. The main block tests both RFQ and vendor extraction.
-
+```
