@@ -6,6 +6,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import (
     Session, sessionmaker, DeclarativeBase
 )
+from sqlalchemy.pool import NullPool
 
 load_dotenv()
 Database_URL = os.getenv("DATABASE_URL")
@@ -13,12 +14,16 @@ Database_URL = os.getenv("DATABASE_URL")
 if not Database_URL:
     raise ValueError("DATABASE_URL environment variable is not set.")
 
+# Clean url if needed for psycopg
+clean_url = Database_URL
+
+# Fix for Supabase Transaction Pooler (PgBouncer) + Psycopg 3
 engine = create_engine(
-    Database_URL,
+    clean_url,
     echo=False,
-    pool_pre_ping=True,
+    poolclass=NullPool,
     connect_args={
-        "prepare_threshold": 0
+        "prepare_threshold": None  # Psycopg3 prepared statements disable karne ke liye None use hota hai
     }
 )
 
