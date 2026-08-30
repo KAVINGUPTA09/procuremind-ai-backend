@@ -133,12 +133,14 @@ def signup_user(
         data.password
     )
 
+    assigned_role = data.role if data.role in ["buyer", "approver", "admin"] else "buyer"
+
     new_user = create_user(
         db=db,
         name=data.name,
         email=data.email,
         hashed_password=secure_password,
-        role="buyer"
+        role=assigned_role
     )
 
     return new_user
