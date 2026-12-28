@@ -1,5 +1,4 @@
 import re
-from sentence_transformers import SentenceTransformer
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from sqlalchemy import delete
 from sqlalchemy.orm import Session
@@ -7,7 +6,25 @@ from sqlalchemy.orm import Session
 from app.database.database import SessionLocal
 from app.database.models import DocumentChunk
 
-embedding_model = SentenceTransformer("all-MiniLM-L6-v2")
+STOPWORDS = {
+    "a", "an", "and", "are", "as", "at", "be", "been", "being", "but",
+    "by", "can", "could", "did", "do", "does", "for", "from", "had",
+    "has", "have", "he", "her", "hers", "him", "his", "how", "i", "if",
+    "in", "into", "is", "it", "its", "may", "might", "more", "most",
+    "my", "of", "on", "or", "our", "ours", "shall", "she",
+    "should", "so", "than", "that", "the", "their", "theirs", "them",
+    "then", "there", "these", "they", "this", "those", "to", "was",
+    "we", "were", "what", "when", "where", "which", "who", "whom", "why",
+    "will", "with", "would", "you", "your", "yours",
+}
+BROAD_QUERY_PATTERN = re.compile(
+    r"\b(?:compare|summary|summaries|summarize|overall)\b|\ball\s+vendors\b",
+    re.IGNORECASE,
+)
+BROAD_QUERY_WORDS = {
+    "all", "compare", "overall", "summaries", "summarize", "summary",
+    "vendor", "vendors",
+}
 
 
 # 1. Chunking
@@ -23,12 +40,7 @@ def chunk_text(text: str, chunk_size: int = 800, chunk_overlap: int = 150) -> li
     return text_splitter.split_text(text.strip())
 
 
-# 2. Embedding
-def get_embeddings(texts: list[str]) -> list[list[float]]:
-    return embedding_model.encode(texts, normalize_embeddings=True).tolist()
-
-
-# 3. Indexing (ChromaDB me store karna)
+# 2. Indexing (legacy public name retained)
 def store_documents_in_chromadb(
     analysis_id,
     user_id,
@@ -41,7 +53,6 @@ def store_documents_in_chromadb(
     if not chunks:
         return 0
 
-    vectors = get_embeddings(chunks)
     vendor = _document_vendor(vendor_name, doc_type)
     session = db if db is not None else SessionLocal()
     close_session = db is None
@@ -61,9 +72,9 @@ def store_documents_in_chromadb(
                     vendor=vendor,
                     chunk_index=index,
                     content=chunk,
-                    embedding=vector,
+                    embedding=None,
                 )
-                for index, (chunk, vector) in enumerate(zip(chunks, vectors))
+                for index, chunk in enumerate(chunks)
             ]
         )
         session.commit()
@@ -86,7 +97,7 @@ def _document_vendor(vendor_name: str, doc_type: str) -> str:
     return f"Vendor Quote - {vendor}"
 
 
-# 4. Semantic search
+# 4. Keyword search
 def semantic_search(
     query: str,
     user_id,
@@ -98,9 +109,17 @@ def semantic_search(
     if not query or not query.strip():
         return []
 
-    candidate_limit = max(top_k * 3, 20)
-    query_embedding = get_embeddings([query])[0]
-    distance = DocumentChunk.embedding.cosine_distance(query_embedding)
+    query_terms = _tokenize(query)
+    if not query_terms:
+        return []
+
+    broad_query = bool(BROAD_QUERY_PATTERN.search(query))
+    specific_query = " ".join(
+        word
+        for word in re.findall(r"[^\W_]+", query.casefold(), flags=re.UNICODE)
+        if word not in STOPWORDS and word not in BROAD_QUERY_WORDS
+    )
+    specific_terms = _tokenize(specific_query)
     filters = [DocumentChunk.user_id == user_id]
     if analysis_id not in (None, ""):
         filters.append(DocumentChunk.analysis_id == analysis_id)
@@ -109,13 +128,13 @@ def semantic_search(
     close_session = db is None
 
     try:
-        rows = (
-            session.query(DocumentChunk, distance.label("distance"))
-            .filter(*filters)
-            .order_by(distance.asc())
-            .limit(candidate_limit)
-            .all()
-        )
+        rows = session.query(DocumentChunk).filter(
+            *filters
+        ).order_by(
+            DocumentChunk.vendor,
+            DocumentChunk.chunk_index,
+            DocumentChunk.id,
+        ).all()
     finally:
         if close_session:
             session.close()
@@ -123,14 +142,24 @@ def semantic_search(
     candidates = []
     seen_ids = set()
     seen_texts = set()
-    for row, row_distance in rows:
+    has_specific_match = False
+    for row in rows:
         normalized = " ".join(row.content.strip().split()).lower()
-        if (
-            row.id in seen_ids
-            or normalized in seen_texts
-            or 1 - row_distance < 0.25
-        ):
+        if row.id in seen_ids or normalized in seen_texts:
             continue
+
+        document_terms = _tokenize(normalized)
+        overlap = query_terms & document_terms
+        if overlap:
+            has_specific_match = True
+        elif not broad_query:
+            continue
+
+        if broad_query and specific_terms and not overlap:
+            score = 0.0
+        else:
+            score = len(overlap) / max(len(query_terms), 1)
+
         seen_ids.add(row.id)
         seen_texts.add(normalized)
         candidates.append(
@@ -138,21 +167,39 @@ def semantic_search(
                 "id": row.id,
                 "text": row.content,
                 "vendor": row.vendor,
-                "similarity": 1 - row_distance,
+                "score": score,
                 "normalized": normalized,
             }
         )
+
+    if broad_query and specific_terms and not has_specific_match:
+        return []
+
+    candidates.sort(
+        key=lambda item: (
+            -item["score"],
+            item["vendor"].casefold(),
+            item["id"],
+        )
+    )
 
     selected = []
     selected_ids = set()
     selected_texts = set()
     vendor_counts = {}
+    include_rfq_in_balance = broad_query or len(candidates) <= top_k
 
     for max_vendor_chunks in (1, 2):
         for candidate in candidates:
             vendor_key = candidate["vendor"].casefold()
             if (
-                vendor_key == "rfq"
+                (
+                    vendor_key == "rfq"
+                    and not (
+                        include_rfq_in_balance
+                        and max_vendor_chunks == 1
+                    )
+                )
                 or vendor_counts.get(vendor_key, 0) >= max_vendor_chunks
                 or candidate["id"] in selected_ids
                 or candidate["normalized"] in selected_texts
@@ -184,6 +231,40 @@ def semantic_search(
         {"text": item["text"], "vendor": item["vendor"]}
         for item in selected
     ]
+
+
+def _tokenize(text: str) -> set[str]:
+    terms = set()
+    for word in re.findall(r"[^\W_]+", text.casefold(), flags=re.UNICODE):
+        if word in STOPWORDS:
+            continue
+        terms.update(_word_forms(word))
+    return terms
+
+
+def _word_forms(word: str) -> set[str]:
+    forms = {word}
+
+    if len(word) > 4 and word.endswith("ies"):
+        forms.update((word[:-3], word[:-3] + "y"))
+    if len(word) > 5 and word.endswith("ing"):
+        root = word[:-3]
+        forms.update((root, root + "e"))
+        if len(root) > 2 and root[-1] == root[-2]:
+            forms.add(root[:-1])
+    if len(word) > 4 and word.endswith("ed"):
+        root = word[:-2]
+        forms.update((root, root + "e"))
+        if len(root) > 2 and root[-1] == root[-2]:
+            forms.add(root[:-1])
+    if len(word) > 4 and word.endswith("es"):
+        forms.update((word[:-2], word[:-1]))
+    elif len(word) > 3 and word.endswith("s"):
+        forms.add(word[:-1])
+    if len(word) > 4 and word.endswith("y"):
+        forms.add(word[:-1])
+
+    return forms
 
 
 # 5. Augmentation (structured data + retrieved docs + recent messages)

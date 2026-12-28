@@ -373,9 +373,9 @@ class DocumentChunk(Base):
         Text,
         nullable=False
     )
-    embedding: Mapped[list[float]] = mapped_column(
+    embedding: Mapped[list[float] | None] = mapped_column(
         Vector(384),
-        nullable=False
+        nullable=True
     )
 
     __table_args__ = (
