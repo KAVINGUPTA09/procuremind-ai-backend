@@ -191,3 +191,67 @@ def create_comparison_result(
     db.refresh(comparison)
 
     return comparison
+
+
+def get_analysis_chat_data(
+    db: Session,
+    user_id: int,
+    analysis_id: int
+) -> dict | None:
+    rfq = (
+        db.query(RFQRecord)
+        .filter(
+            RFQRecord.id == analysis_id,
+            RFQRecord.user_id == user_id
+        )
+        .first()
+    )
+
+    if rfq is None:
+        return None
+
+    quotation_rows = (
+        db.query(
+            VendorQuotationRecord,
+            Vendor.company_name
+        )
+        .join(
+            RFQRecord,
+            RFQRecord.id == VendorQuotationRecord.rfq_id
+        )
+        .join(
+            Vendor,
+            Vendor.id == VendorQuotationRecord.vendor_id
+        )
+        .filter(
+            RFQRecord.id == analysis_id,
+            RFQRecord.user_id == user_id
+        )
+        .order_by(VendorQuotationRecord.rank)
+        .all()
+    )
+
+    comparison = (
+        db.query(ComparisonResultRecord)
+        .join(
+            RFQRecord,
+            RFQRecord.id == ComparisonResultRecord.rfq_id
+        )
+        .filter(
+            RFQRecord.id == analysis_id,
+            RFQRecord.user_id == user_id
+        )
+        .first()
+    )
+
+    return {
+        "rfq": rfq,
+        "vendors": [
+            {
+                "record": quotation,
+                "vendor_name": vendor_name,
+            }
+            for quotation, vendor_name in quotation_rows
+        ],
+        "comparison": comparison,
+    }

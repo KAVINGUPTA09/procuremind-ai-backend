@@ -29,6 +29,7 @@ from app.dependencies.auth_dependencies import (
 )
 
 from app.services.redis_service import redis_client
+from app.services.rag_service import delete_analysis_docs
 
 
 router = APIRouter(
@@ -625,6 +626,22 @@ def delete_history(
             status_code=500,
             detail=
                 "Failed to delete procurement analysis."
+        )
+
+
+    try:
+
+        delete_analysis_docs(
+            analysis_id=analysis_id,
+            user_id=current_user.id,
+            db=db
+        )
+
+    except Exception as error:
+
+        print(
+            "PostgreSQL document chunk deletion error:",
+            error
         )
 
 

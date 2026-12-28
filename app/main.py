@@ -19,6 +19,7 @@ from app.services.redis_service import check_redis_connection
 # =========================================================
 
 from app.api.routes import router as procurement_router
+from app.api.chat_routes import router as chat_router
 from app.api.auth_routes import router as auth_router
 from app.api.history_routes import router as history_router
 from app.api.report_routes import router as report_router
@@ -80,6 +81,7 @@ app.add_middleware(
 # =========================================================
 
 app.include_router(procurement_router)
+app.include_router(chat_router)
 app.include_router(auth_router)
 app.include_router(history_router)
 app.include_router(report_router)

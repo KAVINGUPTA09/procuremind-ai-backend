@@ -24,6 +24,7 @@ Responsibilities:
 ===========================================================================
 """
 
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import (
@@ -66,6 +67,10 @@ from app.services.pdf_service import (
 from app.services.llm_services import (
     extract_rfq_data,
     extract_vendor_data
+)
+
+from app.services.rag_service import (
+    store_documents_in_chromadb
 )
 
 
@@ -591,6 +596,59 @@ async def compare_multiple_pdf_quotations(
                 "Procurement workflow failed: "
                 f"{error_message}"
             )
+        )
+
+
+    # =====================================================================
+    # INDEX SOURCE DOCUMENTS FOR RAG
+    # =====================================================================
+
+    try:
+
+        analysis_id = result.get("analysis_id")
+
+        if analysis_id is not None:
+
+            rfq_text = extract_text_from_pdf(
+                saved_rfq_path
+            )
+
+            if rfq_text and rfq_text.strip():
+
+                store_documents_in_chromadb(
+                    analysis_id=analysis_id,
+                    user_id=current_user.id,
+                    text=rfq_text,
+                    vendor_name="RFQ",
+                    doc_type="rfq"
+                )
+
+            for vendor_file, saved_vendor_path in zip(
+                vendor_files,
+                saved_vendor_paths
+            ):
+
+                vendor_text = extract_text_from_pdf(
+                    saved_vendor_path
+                )
+
+                if vendor_text and vendor_text.strip():
+
+                    store_documents_in_chromadb(
+                        analysis_id=analysis_id,
+                        user_id=current_user.id,
+                        text=vendor_text,
+                        vendor_name=Path(
+                            vendor_file.filename or "Vendor"
+                        ).stem,
+                        doc_type="quotation"
+                    )
+
+    except Exception as e:
+
+        print(
+            "RAG document indexing error:",
+            e
         )
 
 

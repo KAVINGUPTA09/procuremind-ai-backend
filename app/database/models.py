@@ -7,13 +7,17 @@ from sqlalchemy import (
     ForeignKey,
     JSON,
     Float,
-    Text
+    Text,
+    Index,
+    Integer
 )
 
 from sqlalchemy.orm import (
     mapped_column,
     Mapped
 )
+
+from pgvector.sqlalchemy import Vector
 
 from app.database.database import Base
 
@@ -340,4 +344,44 @@ class ContractRecord(Base):
     terms: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+
+
+class DocumentChunk(Base):
+    __tablename__ = "document_chunks"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    analysis_id: Mapped[int] = mapped_column(
+        ForeignKey("rfq_records.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True
+    )
+    user_id: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        index=True
+    )
+    vendor: Mapped[str] = mapped_column(
+        String(255),
+        nullable=False
+    )
+    chunk_index: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False
+    )
+    content: Mapped[str] = mapped_column(
+        Text,
+        nullable=False
+    )
+    embedding: Mapped[list[float]] = mapped_column(
+        Vector(384),
+        nullable=False
+    )
+
+    __table_args__ = (
+        Index(
+            "ix_document_chunks_user_analysis",
+            "user_id",
+            "analysis_id"
+        ),
     )

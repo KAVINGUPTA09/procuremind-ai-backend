@@ -35,3 +35,5 @@ uploads/
 
 # Generated procurement reports
 app/reports/*.pdf
+chroma_db/
+.env
