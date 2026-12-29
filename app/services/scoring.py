@@ -122,24 +122,47 @@ WEIGHTS = {
 def calculate_subtotal(
     quotation: VendorQuotation
 ) -> float:
+    return calculate_line_item_subtotal(quotation.line_items)
+
+
+def calculate_line_item_subtotal(
+    line_items: list
+) -> float:
 
     # Start the total quotation price from zero.
     subtotal = 0.0
 
     # Go through every product quoted by the vendor.
-    for item in quotation.line_items:
+    for item in line_items:
+        if isinstance(item, dict):
+            quantity = item.get("quantity") or item.get("quoted_quantity")
+            unit_price = item.get("unit_price")
+        else:
+            quantity = (
+                getattr(item, "quantity", None)
+                or getattr(item, "quoted_quantity", 0)
+            )
+            unit_price = getattr(item, "unit_price", 0)
+
+        if quantity is None or unit_price is None:
+            continue
+
+        quantity = float(quantity)
+        unit_price = float(unit_price)
+        if quantity <= 0 or unit_price <= 0:
+            continue
 
         # Calculate the total price of the current product.
         #
         # Example:
-        #   quoted_quantity = 10
+        #   quantity = 10
         #   unit_price = 60000
         #
-        #   item_total = 10 × 60000
+        #   item_total = quantity × unit_price
         #              = 600000
         item_total = (
-            item.quoted_quantity
-            * item.unit_price
+            quantity
+            * unit_price
         )
 
         # Add the current product total to the quotation subtotal.

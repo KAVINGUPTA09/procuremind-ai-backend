@@ -25,6 +25,13 @@ BROAD_QUERY_WORDS = {
     "all", "compare", "overall", "summaries", "summarize", "summary",
     "vendor", "vendors",
 }
+PROCUREMENT_SYNONYM_GROUPS = (
+    {"penalty", "fine", "delay", "late"},
+    {"warranty", "guarantee"},
+    {"payment", "net", "advance"},
+    {"gst", "tax"},
+    {"delivery", "shipment", "leadtime"},
+)
 
 
 # 1. Chunking
@@ -104,6 +111,7 @@ def semantic_search(
     analysis_id=None,
     top_k: int = 8,
     db: Session | None = None,
+    allow_cross_user_chunks: bool = False,
 ):
     top_k = max(1, min(int(top_k), 15))
     if not query or not query.strip():
@@ -120,7 +128,9 @@ def semantic_search(
         if word not in STOPWORDS and word not in BROAD_QUERY_WORDS
     )
     specific_terms = _tokenize(specific_query)
-    filters = [DocumentChunk.user_id == user_id]
+    filters = []
+    if not allow_cross_user_chunks or analysis_id in (None, ""):
+        filters.append(DocumentChunk.user_id == user_id)
     if analysis_id not in (None, ""):
         filters.append(DocumentChunk.analysis_id == analysis_id)
 
@@ -234,11 +244,23 @@ def semantic_search(
 
 
 def _tokenize(text: str) -> set[str]:
+    text = re.sub(
+        r"\blead[\s_-]+time\b",
+        "leadtime",
+        text.casefold(),
+    )
     terms = set()
-    for word in re.findall(r"[^\W_]+", text.casefold(), flags=re.UNICODE):
+    for word in re.findall(r"[^\W_]+", text, flags=re.UNICODE):
         if word in STOPWORDS:
             continue
         terms.update(_word_forms(word))
+
+    for synonym_group in PROCUREMENT_SYNONYM_GROUPS:
+        group_terms = set().union(
+            *(_word_forms(word) for word in synonym_group)
+        )
+        if terms.intersection(group_terms):
+            terms.update(group_terms)
     return terms
 
 
@@ -308,6 +330,7 @@ def ask_chatbot(
     structured_data: str = "",
     chat_history: list[dict[str, str]] | None = None,
     db: Session | None = None,
+    allow_cross_user_chunks: bool = False,
 ) -> dict:
     top_k_docs = semantic_search(
         query,
@@ -315,6 +338,7 @@ def ask_chatbot(
         analysis_id,
         top_k,
         db=db,
+        allow_cross_user_chunks=allow_cross_user_chunks,
     )
     used_structured_data = bool(structured_data and structured_data.strip())
     if not top_k_docs and not used_structured_data:
@@ -381,6 +405,9 @@ def shape_response(
         "\n\n",
         "\n".join(line.rstrip() for line in str(answer).splitlines()).strip(),
     )
+    if clean_answer.casefold() == "no relevant information found in documents.":
+        used_structured_data = False
+
     context = []
     sources = []
     seen_sources = set()

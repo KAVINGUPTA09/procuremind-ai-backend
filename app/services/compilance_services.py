@@ -1,9 +1,16 @@
+import re
+
 from app.models.schemas import (
     RFQ,
     RFQItem,
     VendorQuotation,
     QuotationLineItem
 )
+
+SPEC_VALUE_QUALIFIERS = {
+    "about", "approx", "approximately", "max", "maximum", "min",
+    "minimum", "to", "up",
+}
 
 
 def normalize_text(
@@ -36,6 +43,24 @@ def find_vendor_item(
 
         if rfq_name == vendor_name:
             return vendor_item
+
+    rfq_words = set(re.findall(r"[a-z0-9]+", rfq_name))
+    laptop_terms = {"laptop", "notebook"}
+    if not rfq_words.intersection(laptop_terms):
+        return None
+
+    category_matches = [
+        vendor_item
+        for vendor_item in vendor_items
+        if set(
+            re.findall(
+                r"[a-z0-9]+",
+                normalize_text(vendor_item.item_name),
+            )
+        ).intersection(laptop_terms)
+    ]
+    if len(category_matches) == 1:
+        return category_matches[0]
 
     return None
 
@@ -86,16 +111,39 @@ def compare_specifications(
     overall_match = True
 
     for key, value in required_specifications.items():
+        required_key_words = set(
+            re.findall(r"[a-z0-9]+", normalize_text(key))
+        ) - {"and"}
+        matching_values = []
+        covered_key_words = set()
 
-        vendor_value = vendor_specifications.get(
-            key
-        )
+        for vendor_key, vendor_value in vendor_specifications.items():
+            vendor_key_words = set(
+                re.findall(r"[a-z0-9]+", normalize_text(vendor_key))
+            ) - {"and"}
+            shared_words = required_key_words & vendor_key_words
+            if (
+                shared_words
+                and (
+                    required_key_words.issubset(vendor_key_words)
+                    or vendor_key_words.issubset(required_key_words)
+                )
+            ):
+                matching_values.append(vendor_value)
+                covered_key_words.update(
+                    required_key_words & vendor_key_words
+                )
 
-        match = (
-            normalize_text(value)
-            ==
-            normalize_text(vendor_value)
+        match = bool(matching_values) and (
+            required_key_words.issubset(covered_key_words)
+        ) and all(
+            _specification_values_match(value, vendor_value)
+            for vendor_value in matching_values
         )
+        vendor_value = "; ".join(
+            str(vendor_value)
+            for vendor_value in matching_values
+        ) or None
 
         if not match:
             overall_match = False
@@ -110,6 +158,22 @@ def compare_specifications(
         )
 
     return overall_match, results
+
+
+def _specification_values_match(required_value, vendor_value) -> bool:
+    required_text = normalize_text(required_value)
+    vendor_text = normalize_text(vendor_value)
+    if required_text == vendor_text:
+        return True
+
+    required_words = set(re.findall(r"[a-z0-9]+", required_text))
+    vendor_words = set(re.findall(r"[a-z0-9]+", vendor_text))
+    required_words -= SPEC_VALUE_QUALIFIERS
+    vendor_words -= SPEC_VALUE_QUALIFIERS
+    return bool(required_words and vendor_words) and (
+        required_words.issubset(vendor_words)
+        or vendor_words.issubset(required_words)
+    )
 
 def calculate_vendor_compliance(
     rfq: RFQ,

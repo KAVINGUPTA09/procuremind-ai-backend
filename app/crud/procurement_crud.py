@@ -26,6 +26,7 @@ from app.database.models import (
     VendorQuotationRecord,
     ComparisonResultRecord
 )
+from app.services.scoring import calculate_line_item_subtotal
 
 
 # -------------------------------------------------------------------------
@@ -108,16 +109,18 @@ def create_vendor_quotation_record(
     compliance_report: dict,
     score_data: dict
 ) -> VendorQuotationRecord:
+    subtotal = score_data.get("subtotal")
+    if subtotal is None or subtotal == 0:
+        subtotal = calculate_line_item_subtotal(
+            vendor_data.get("line_items", [])
+        )
 
     quotation = VendorQuotationRecord(
         rfq_id=rfq_id,
         vendor_id=vendor_id,
         filename=filename,
 
-        subtotal=score_data.get(
-            "subtotal",
-            0.0
-        ),
+        subtotal=subtotal,
 
         compliance_percentage=(
             compliance_report.get(
